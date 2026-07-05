@@ -1,19 +1,6 @@
 # PLAN.md
 # EVA02 — Diagnóstico y análisis predictivo sobre un conjunto de datos de mediciones
 
-> Este plan sustituye al PLAN.md original (genérico) por una versión concreta,
-> anclada en hallazgos reales del dataset (ver `data/processed/data_profile.json`,
-> generado por `scripts/profile_data.py`). La estructura de etapas exigida por el
-> profesor se conserva íntegra; lo que cambia es que cada etapa ya trae las
-> decisiones técnicas (qué variable objetivo, qué modelos, qué targets de
-> clustering y forecasting) justificadas con datos, no como huecos por llenar.
->
-> El formato de reporte (secciones, tono, uso de fórmulas) se basa en
-> `Guía eda 1.md` (la guía EDA de referencia del profesor sobre el dataset
-> Walmart Sales), extendida con las etapas nuevas que pide esta actividad
-> (supervisado, no supervisado, forecasting, evaluación, discusión).
-
----
 
 ## 0. Qué es este dataset (hallazgos del profiling, no supuestos)
 
