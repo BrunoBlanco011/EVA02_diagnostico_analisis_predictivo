@@ -1,0 +1,943 @@
+\documentclass[11pt,letterpaper]{article}
+
+% ============================================================================
+% PAQUETES
+% ============================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{fancyhdr}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{float}
+
+\graphicspath{{figures/}}
+
+% ============================================================================
+% DATOS DE PORTADA -- EDITAR ANTES DE ENTREGAR
+% ============================================================================
+\newcommand{\StudentName}{NOMBRE COMPLETO DEL ALUMNO}
+\newcommand{\StudentID}{MATR\'ICULA}
+\newcommand{\StudentGroup}{GRUPO}
+\newcommand{\ProfessorName}{Dr. Horacio Ir\'an Sol\'is Cisneros}
+\newcommand{\University}{Universidad Polit\'ecnica de Chiapas}
+\newcommand{\CourseName}{Miner\'ia de Datos}
+\newcommand{\ReportTitle}{EVA02 --- Diagn\'ostico y an\'alisis predictivo sobre un conjunto de datos de mediciones}
+
+% ============================================================================
+% MACROS DE VARIABLES (evitan escapes de guion bajo repetidos)
+% ============================================================================
+\newcommand{\dccurrent}{\texttt{dc\_current}}
+\newcommand{\dcvoltage}{\texttt{dc\_voltage}}
+\newcommand{\accurrent}{\texttt{ac\_current}}
+\newcommand{\acvoltage}{\texttt{ac\_voltage}}
+\newcommand{\acpower}{\texttt{ac\_power}}
+\newcommand{\measuredon}{\texttt{measured\_on}}
+\newcommand{\esanomalo}{\texttt{es\_anomalo}}
+\newcommand{\franjahoraria}{\texttt{franja\_horaria}}
+\newcommand{\estacioncol}{\texttt{estacion}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small \CourseName\ --- EVA02}
+\fancyhead[R]{\small \University}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstdefinestyle{pystyle}{
+    language=Python,
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue!60!black},
+    commentstyle=\color{gray},
+    stringstyle=\color{teal!70!black},
+    numbers=left, numberstyle=\tiny\color{gray}, numbersep=8pt,
+    frame=single, breaklines=true, showstringspaces=false,
+    backgroundcolor=\color{gray!5}
+}
+\lstset{style=pystyle}
+
+\title{\ReportTitle}
+\author{\StudentName}
+\date{\today}
+
+\begin{document}
+
+% ============================================================================
+% PORTADA
+% ============================================================================
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\large \University \par}
+\vspace{0.3cm}
+{\large \CourseName \par}
+\vspace{2.5cm}
+{\Huge \bfseries \ReportTitle \par}
+\vspace{0.5cm}
+{\large Diagn\'ostico y an\'alisis predictivo sobre mediciones el\'ectricas de una planta fotovoltaica de 24 inversores \par}
+\vspace{2.5cm}
+{\large \textbf{Alumno:} \StudentName \par}
+\vspace{0.2cm}
+{\large \textbf{Matr\'icula:} \StudentID \qquad \textbf{Grupo:} \StudentGroup \par}
+\vspace{0.8cm}
+{\large \textbf{Profesor:} \ProfessorName \par}
+\vspace{2.5cm}
+{\large Dataset: \texttt{2107\_electrical\_data.csv} \par}
+\vspace{0.3cm}
+{\large \today \par}
+\vfill
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ============================================================================
+\section{Introducción}
+% ============================================================================
+
+Este reporte documenta el proceso completo de miner\'ia de datos aplicado a
+\texttt{2107\_electrical\_data.csv}: mediciones el\'ectricas de una planta
+fotovoltaica de 24 inversores, tomadas cada 5 minutos entre el 1 de
+noviembre de 2017 y el 7 de noviembre de 2023 (aproximadamente 6 a\~nos de
+operaci\'on continua, 632{,}952 registros). El objetivo es identificar
+patrones, comportamientos y anomal\'ias en el comportamiento el\'ectrico de
+la planta, y construir modelos predictivos (regresi\'on, clasificaci\'on,
+clustering y forecasting) que apoyen la toma de decisiones operativas.
+
+A diferencia de un dataset de cat\'alogo, este es un conjunto de datos SCADA
+real: no incluye variables categ\'oricas ni de clima/irradiancia, presenta
+irregularidades de nomenclatura entre inversores, y contiene errores de
+sensor genuinos que se localizan y corrigen expl\'icitamente como parte del
+proceso (Secci\'on~\ref{sec:preparacion}). El c\'odigo completo, reproducible
+y organizado en un paquete Python (\texttt{src/eva02}), acompa\~na este
+reporte en el notebook de Jupyter y en el repositorio del proyecto.
+
+% ============================================================================
+\section{Objetivos}
+% ============================================================================
+
+\begin{itemize}[nosep]
+    \item Comprender la estructura y el significado de las variables del dataset.
+    \item Realizar un an\'alisis exploratorio completo (univariado, bivariado y multivariado).
+    \item Preparar los datos: limpieza, tratamiento de errores de sensor, escalamiento, codificaci\'on y selecci\'on de variables.
+    \item Construir y comparar modelos de regresi\'on para estimar la potencia esperada de la planta.
+    \item Construir y comparar modelos de clasificaci\'on para detectar inversores/lecturas an\'omalas.
+    \item Agrupar los inversores por perfil de desempe\~no mediante clustering.
+    \item Pronosticar la energ\'ia futura de la planta mediante modelos de series de tiempo.
+    \item Evaluar, discutir e interpretar los resultados obtenidos con fines de diagn\'ostico operativo.
+\end{itemize}
+
+% ============================================================================
+\section{Tipos de Variables}
+% ============================================================================
+
+El dataset original contiene \'unicamente variables num\'ericas continuas y
+una variable temporal:
+
+\begin{itemize}[nosep]
+    \item \textbf{Temporal:} \measuredon\ (\texttt{datetime}, resoluci\'on de 5 minutos).
+    \item \textbf{Num\'ericas continuas (24 inversores $\times$ 5 m\'etricas):} \dccurrent\ (A),
+    \dcvoltage\ (V), \accurrent\ (A), \acvoltage\ (V), \acpower\ (kW).
+    \item \textbf{No hay variables categ\'oricas nativas} ni de clima/irradiancia.
+    Todas las categ\'oricas usadas en este reporte (franja horaria, estaci\'on
+    del a\~no, etiqueta de anomal\'ia) se \textbf{construyen} a partir de
+    \measuredon\ y de las mediciones el\'ectricas (Secci\'on~\ref{sec:preparacion}),
+    y se documentan expl\'icitamente como \emph{feature engineering}, no como
+    dato crudo.
+\end{itemize}
+
+\textbf{Irregularidades reales de nomenclatura} (toleradas expl\'icitamente
+en el c\'odigo, no corregidas artificialmente): \texttt{inv\_05} no tiene
+columna de \dcvoltage\ (el sensor nunca existi\'o, por lo que ese inversor
+queda con 4 variables en vez de 5); \texttt{inv\_15} tiene un error de
+tecleo en el nombre de su columna de potencia (\texttt{ac\_power\_iinv} en
+vez de \texttt{ac\_power\_inv}).
+
+% ============================================================================
+\section{Fundamentos Estad\'isticos}
+% ============================================================================
+
+\subsection{Media}
+La media representa el valor promedio de una variable:
+\begin{equation}
+\bar{x} = \frac{1}{n}\sum_{i=1}^{n} x_i
+\end{equation}
+
+\subsection{Varianza}
+La varianza mide la dispersi\'on de los datos respecto a la media:
+\begin{equation}
+\sigma^2 = \frac{1}{n}\sum_{i=1}^{n} (x_i - \bar{x})^2
+\end{equation}
+
+\subsection{Desviaci\'on est\'andar}
+La desviaci\'on est\'andar permite interpretar, en las unidades originales
+de la variable, qu\'e tan dispersos se encuentran los datos:
+\begin{equation}
+\sigma = \sqrt{\sigma^2}
+\end{equation}
+
+\subsection{Desviaci\'on absoluta mediana (MAD) y z-score robusto}
+\label{sec:mad}
+La media y la desviaci\'on est\'andar cl\'asicas son sensibles a valores
+extremos -- justamente el tipo de error de sensor que aparece en este
+dataset (Secci\'on~\ref{sec:preparacion}). La mediana y la MAD son
+alternativas robustas:
+\begin{equation}
+\mathrm{MAD} = \mathrm{mediana}\big(\,|x_i - \mathrm{mediana}(x)|\,\big)
+\end{equation}
+A partir de la MAD se define el z-score robusto de Iglewicz \& Hoaglin,
+usado en la Secci\'on~\ref{sec:clasificacion} para etiquetar lecturas
+an\'omalas:
+\begin{equation}
+z_{\mathrm{robusto}} = \frac{0.6745\,(x_i - \mathrm{mediana}(x))}{\mathrm{MAD}}
+\end{equation}
+con un umbral usual de $|z_{\mathrm{robusto}}| > 3.5$ para marcar un valor
+como at\'ipico.
+
+% ============================================================================
+\section{Comprensi\'on del problema}
+% ============================================================================
+
+\textbf{¿Cu\'antos registros existen?} 632{,}952 filas, una por marca de
+tiempo cada 5 minutos, del 2017-11-01 al 2023-11-07 ($\sim$6 a\~nos).
+
+\textbf{¿Cu\'antas variables contiene?} 120 columnas de medici\'on
+(\measuredon\ + 24 inversores $\times$ 5 m\'etricas el\'ectricas).
+
+\textbf{¿Qu\'e representa cada variable?} Corriente y voltaje del lado DC
+(paneles) y del lado AC (salida del inversor), y la potencia AC entregada
+por cada inversor -- ver Secci\'on~3.
+
+\textbf{¿Qu\'e tipos de datos existen?} Todas num\'ericas continuas salvo el
+timestamp.
+
+\textbf{¿Hay variables temporales?} S\'i, \measuredon, resoluci\'on de 5
+minutos, prácticamente sin huecos (solo 6 saltos mayores al intervalo modal
+en 6 a\~nos, el mayor de 1h05min).
+
+\textbf{¿Existen m\'ultiples dispositivos?} S\'i, 24 inversores de una misma
+planta fotovoltaica, con una correlaci\'on media par-a-par de 0.919 en su
+potencia AC (comparten la misma se\~nal solar dominante, pero no son
+id\'enticos).
+
+\textbf{¿Qu\'e oportunidades de an\'alisis ofrece?} (1)~Estimar la potencia
+esperada de la planta (regresi\'on); (2)~detectar lecturas o inversores
+an\'omalos (clasificaci\'on); (3)~agrupar inversores por perfil de
+desempe\~no (clustering); (4)~pronosticar la energ\'ia futura de la planta
+(forecasting). Las cuatro se desarrollan en este reporte.
+
+% ============================================================================
+\section{Carga y Exploraci\'on Inicial}
+% ============================================================================
+
+\subsection{Importaci\'on de librer\'ias}
+\begin{lstlisting}
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+from sklearn.cluster import KMeans
+from statsmodels.tsa.seasonal import STL
+from statsmodels.tsa.holtwinters import ExponentialSmoothing
+from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+from eva02 import data as d, features as feat, cleaning as clean, viz as v, models as mdl
+\end{lstlisting}
+
+\subsection{Carga del dataset}
+La carga y el parseo de columnas (incluidas las irregularidades de
+nomenclatura de la Secci\'on~3) est\'an encapsulados en
+\texttt{eva02.data.load\_dataset()}, que cachea el resultado en Parquet
+para evitar re-parsear 438~MB de CSV en cada ejecuci\'on:
+\begin{lstlisting}
+df_raw = d.load_dataset()
+print(df_raw.shape)          # (632952, 120)
+df_raw.info(memory_usage="deep")
+\end{lstlisting}
+
+\subsection{Conversi\'on de fechas}
+\measuredon\ se parsea como \texttt{datetime64} directamente en la carga
+(\texttt{parse\_dates=["measured\_on"]} dentro de \texttt{load\_dataset}),
+no como un paso separado.
+
+% ============================================================================
+\section{An\'alisis Univariado}
+% ============================================================================
+
+\subsection{Estad\'istica descriptiva}
+Para \acpower, antes de la limpieza de errores de sensor (Secci\'on~9), la
+media por inversor va de 5.8 a 7.1~kW, con un m\'aximo esperado de
+$\sim$30.1~kW en 22 de los 24 inversores (consistente con inversores de
+$\sim$30~kW nominales) y entre 52\% y 59\% de lecturas exactamente en cero
+por inversor (coherente con la noche). La \textbf{moda} de \acpower\ es
+0.0 en pr\'acticamente todos los inversores.
+
+\subsection{Histogramas}
+La potencia AC de un inversor es, por construcci\'on, \textbf{bimodal}: un
+pico enorme en 0 (de noche) y una cola continua durante el d\'ia. Separar
+horario de producci\'on de horario nocturno (heur\'istica: potencia total de
+planta $>$ 1\% del m\'aximo hist\'orico, que marca 45.5\% de las filas como
+``horario de producci\'on'') es indispensable antes de interpretar la forma
+de la distribuci\'on -- de lo contrario, algo que en realidad son dos
+reg\'imenes mezclados se leer\'ia como ``no normal'' sin m\'as.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{02_distribucion_potencia_dia_noche.png}
+\caption{Efecto de separar d\'ia/noche sobre la forma de la distribuci\'on de la potencia total de planta.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{02_histograms_por_inversor.png}
+\caption{Distribuci\'on de \acpower\ en horario de producci\'on, por inversor.}
+\end{figure}
+
+\subsection{Interpretaci\'on}
+Restringida a horario de producci\'on, la distribuci\'on es unimodal y
+asim\'etrica a la derecha: la planta pasa m\'as tiempo en potencias
+bajas/medias (amanecer, atardecer, d\'ias nublados) que en el pico de
+mediod\'ia despejado.
+
+\subsection{Detecci\'on de outliers}
+El IQR cl\'asico sobre la potencia total de planta (serie completa) no
+detecta \textbf{ning\'un} outlier: $Q_1=0$, $Q_3=291.6$~kW, l\'imites
+$[-437.4,\ 729.0]$~kW, 0 de 632{,}952 filas fuera de rango. Esto no
+significa que los datos sean perfectos -- significa que el m\'etodo falla:
+como de noche la potencia es 0 para toda la planta, $Q_1$ tambi\'en es 0, lo
+que infla el l\'imite superior hasta cubrir casi todo el rango diurno
+posible.
+
+Condicionando el IQR a horario de producci\'on, los l\'imites cambian a
+$[-547.0,\ 1227.3]$~kW, pero \textbf{sigue sin detectarse ning\'un
+outlier} (0.000\% de 287{,}900 filas diurnas): al sumar los 24 inversores,
+los picos y valles individuales se promedian entre s\'i y el agregado queda
+con una distribuci\'on poco extrema. El boxplot por inversor (abajo) s\'i
+muestra puntos fuera de bigote para varios inversores individuales -- son
+picos de producci\'on reales de ese inversor, no error de sensor. La
+b\'usqueda de errores de sensor genuinos requiere otro criterio, con
+conocimiento del dominio, desarrollado en la Secci\'on~\ref{sec:preparacion}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\textwidth]{02_boxplot_potencia_diurna.png}
+\caption{Boxplot de la potencia total de planta, condicionado a horario de producci\'on.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{02_boxplot_por_inversor.png}
+\caption{Boxplot de \acpower\ por inversor (horario de producci\'on).}
+\end{figure}
+
+% ============================================================================
+\section{An\'alisis Bivariado}
+% ============================================================================
+
+\subsection{Nulos y duplicados}
+Cero filas duplicadas y cero timestamps duplicados en las 632{,}952 filas.
+Los nulos son bajos pero desiguales entre inversores: \texttt{inv\_03} no
+tiene ning\'un nulo; \texttt{inv\_01}/\texttt{inv\_02} tienen 0.058\%; los
+otros 21 inversores tienen 0.273\% -- consistente con ca\'idas puntuales de
+comunicaci\'on SCADA, no con una falla masiva de un solo d\'ia (los nulos
+aparecen dispersos en el tiempo, ver Figura~\ref{fig:nulos-tiempo}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{02_nulos_por_inversor.png}
+\caption{Porcentaje de valores nulos por inversor.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{02_nulos_heatmap_tiempo.png}
+\caption{Nulos por inversor a lo largo del tiempo (agregados por d\'ia).}
+\label{fig:nulos-tiempo}
+\end{figure}
+
+\subsection{Coeficiente de correlaci\'on}
+La correlaci\'on media par-a-par de \acpower\ entre los 24 inversores es
+0.919 (m\'inima 0.816): comparten la misma se\~nal dominante (el sol), pero
+la variaci\'on restante (8-18\% seg\'un el par) es justamente lo que permite
+distinguir inversores que rinden distinto al resto de la flota
+(Secciones~\ref{sec:clustering} y~\ref{sec:discusion}).
+
+\subsection{Gr\'afica de dispersi\'on}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{02_scatter_corriente_potencia.png}
+\caption{\accurrent\ vs.\ \acpower\ (muestra de 20{,}000 lecturas, todos los inversores).}
+\end{figure}
+
+% ============================================================================
+\section{An\'alisis Multivariado}
+% ============================================================================
+
+\subsection{Mapa de correlaci\'on}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{02_correlacion_inversores.png}
+\caption{Correlaci\'on de \acpower\ entre los 24 inversores.}
+\end{figure}
+
+\subsection{Pairplot}
+Se usa un subconjunto representativo de 5 inversores (24 ser\'ian
+ileg\'ibles en un pairplot), incluyendo dos de los inversores de menor
+desempe\~no (\texttt{inv\_06}, \texttt{inv\_07}):
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{02_pairplot_inversores.png}
+\caption{Pairplot de \acpower\ -- 5 inversores representativos (horario de producci\'on).}
+\end{figure}
+
+\subsection{Variables categ\'oricas construidas}
+Franja horaria y estaci\'on del a\~no, construidas a partir de \measuredon:
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{02_franja_horaria.png}
+\caption{Frecuencia y potencia media de planta por franja horaria.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{02_estacion.png}
+\caption{Frecuencia y potencia media de planta por estaci\'on del a\~no.}
+\end{figure}
+
+\textbf{Supuesto de hemisferio:} al no haber coordenadas del sitio en el
+dataset, \estacioncol\ se calcul\'o asumiendo hemisferio norte
+(diciembre-febrero = invierno). Que verano muestre mayor producci\'on
+media que invierno es evidencia a favor de ese supuesto (se retoma en la
+Discusi\'on).
+
+\subsection{An\'alisis temporal}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{02_energia_diaria_serie_completa.png}
+\caption{Energ\'ia diaria total de la planta, 2017-11 a 2023-11.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{02_estacionalidad_mensual.png}
+\caption{Estacionalidad anual: energ\'ia diaria promedio por mes.}
+\end{figure}
+
+% ============================================================================
+\section{Preparaci\'on de Datos}
+\label{sec:preparacion}
+% ============================================================================
+
+\subsection{Limpieza: duplicados y nulos}
+No hay duplicados que eliminar (verificado arriba). Para los nulos
+(<0.3\% por columna, dispersos en el tiempo), la decisi\'on depende del
+uso: para el \textbf{forecasting} se interpolan linealmente en el tiempo
+(huecos cortos y aislados); para el \textbf{modelado tabular} se
+descartan las filas con nulo remanente (p\'erdida <0.3\%, despreciable).
+
+\subsection{Errores de sensor f\'isicamente imposibles}
+El problema real de calidad de datos no son los picos de producci\'on
+(reales), sino un pu\~nado de lecturas con magnitud f\'isicamente imposible
+para un inversor de $\sim$30~kW. Se localizan con l\'imites de dominio
+(Tabla~\ref{tab:bounds}), no con un percentil estad\'istico, para no
+confundir ``error de sensor'' con ``d\'ia muy soleado''.
+
+\begin{table}[H]
+\centering
+\caption{L\'imites f\'isicamente plausibles por m\'etrica.}
+\label{tab:bounds}
+\begin{tabular}{lcc}
+\toprule
+M\'etrica & L\'imite inferior & L\'imite superior \\
+\midrule
+\dccurrent\ (A) & 0 & 100 \\
+\dcvoltage\ (V) & 0 & 1200 \\
+\accurrent\ (A) & 0 & 60 \\
+\acvoltage\ (V) & 0 & 500 \\
+\acpower\ (kW) & 0 & 35 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Se encontraron exactamente \textbf{6 eventos, cada uno una sola fila (5
+minutos)} -- no una cola pesada de la distribuci\'on (Tabla~\ref{tab:glitches}).
+
+\begin{table}[H]
+\centering
+\caption{Lecturas f\'isicamente imposibles encontradas y su correcci\'on.}
+\label{tab:glitches}
+\small
+\begin{tabular}{llrr}
+\toprule
+Inversor / m\'etrica & Timestamp & Valor original & Valor tras limpieza \\
+\midrule
+\texttt{inv\_02} \dcvoltage & 2019-11-04 08:45 & 1750.8~V & 912.4~V \\
+\texttt{inv\_04} \dcvoltage & 2022-06-27 13:15 & 1487.8~V & 912.9~V \\
+\texttt{inv\_04} \accurrent & 2018-08-07 14:40 & $9.35\times10^{10}$~A & 50.5~A \\
+\texttt{inv\_04} \acpower & 2022-06-07 12:35 & 103.7~kW & 30.1~kW \\
+\texttt{inv\_06} \dccurrent & 2018-08-01 16:00 & $4.56\times10^{10}$~A & 54.5~A \\
+\texttt{inv\_07} \dcvoltage & 2019-06-20 10:45 & $1.38\times10^{12}$~V & 913.2~V \\
+\texttt{inv\_07} \acpower & 2019-06-20 10:45 & 105.3~kW & 30.1~kW \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los dos eventos de \texttt{inv\_07} ocurren en el \textbf{mismo timestamp}:
+un solo evento de falla de telemetr\'ia que corrompi\'o dos canales del
+mismo inversor a la vez. Los dem\'as son eventos aislados en fechas
+distintas, sin relaci\'on entre s\'i -- el patr\'on t\'ipico de un glitch
+puntual de lectura/transmisi\'on SCADA. El tratamiento aplicado es marcar
+la celda puntual como NaN e interpolar linealmente con sus vecinos
+inmediatos en el tiempo (\texttt{eva02.cleaning.clean\_physically\_impossible}),
+no descartar el inversor completo ni capar por percentil (eso alterar\'ia
+producci\'on real en otros d\'ias).
+
+\subsection{Escalamiento}
+Se aplica \texttt{StandardScaler} \'unicamente donde el algoritmo lo
+necesita por ser sensible a escala: K-Means y PCA
+(Secci\'on~\ref{sec:clustering}), cuyas features de perfil de inversor
+mezclan kW, \% y ratios sin unidad. Los modelos de \'arbol (Decision Tree,
+Random Forest, Gradient Boosting) son invariantes a escalamiento
+mon\'otono, as\'i que no se les aplica.
+
+\subsection{Codificaci\'on}
+Ejemplo de \emph{One-Hot Encoding} sobre \franjahoraria\ (usado como
+feature en el modelo de clasificaci\'on, Secci\'on~\ref{sec:clasificacion}):
+\begin{lstlisting}
+franja_ohe = pd.get_dummies(franja_horaria, prefix="fh")
+# columnas resultantes: fh_madrugada, fh_mañana, fh_tarde, fh_noche
+\end{lstlisting}
+
+\subsection{Selecci\'on de variables}
+Para el modelo de \textbf{regresi\'on} (potencia total de planta) se
+excluyen deliberadamente \accurrent/\acvoltage\ de los propios inversores:
+la relaci\'on potencia~=~corriente~$\times$~voltaje har\'ia que el modelo
+``prediga'' la potencia casi por definici\'on algebraica. Se usan en su
+lugar agregados del lado DC de la flota y variables de calendario. Para
+la \textbf{clasificaci\'on}, la etiqueta se calcula a partir de \acpower\
+(Secci\'on~\ref{sec:mad}), as\'i que \acpower\ tampoco se usa como feature
+-- se predice a partir de \dccurrent, \dcvoltage, \accurrent, \acvoltage\
+propios del inversor m\'as variables de calendario.
+
+\subsection{Divisi\'on del dataset}
+Para el modelado tabular, el split \textbf{no es por fila} sino \textbf{por
+d\'ia completo} (\texttt{train\_test\_split} sobre las fechas \'unicas,
+\texttt{test\_size=0.2}, \texttt{random\_state=42}): filas de 5 minutos
+consecutivas son casi id\'enticas entre s\'i, as\'i que separar filas al azar
+dejar\'ia observaciones casi iguales en train y test (fuga de informaci\'on).
+Para el forecasting se usa un split \textbf{temporal} (los \'ultimos meses
+como test), nunca aleatorio.
+
+% ============================================================================
+\section{Aprendizaje Supervisado}
+% ============================================================================
+
+\subsection{Regresi\'on: potencia esperada de planta}
+
+\textbf{Variable objetivo:} potencia AC total de la planta (suma de los 24
+inversores). \textbf{Features:} hora del d\'ia y d\'ia del a\~no codificados
+en seno/coseno, m\'as el promedio de \dccurrent/\dcvoltage\ de la flota.
+
+Como referencia, un modelo ``ciego'' (solo calendario, Regresi\'on Lineal)
+obtiene $R^2=0.621$ -- ya explica una parte sustancial por el ciclo
+d\'ia/noche y la estacionalidad, pero deja fuera toda la variabilidad
+clim\'atica (nubosidad) que el calendario no puede capturar.
+
+\begin{table}[H]
+\centering
+\caption{Comparaci\'on de modelos de regresi\'on (calendario + agregados el\'ectricos de flota).}
+\begin{tabular}{lrrr}
+\toprule
+Modelo & MAE (kW) & RMSE (kW) & $R^2$ \\
+\midrule
+Baseline (solo calendario) & 115.77 & 141.58 & 0.621 \\
+Regresi\'on Lineal & 10.52 & 16.49 & 0.9949 \\
+\'Arbol de Decisi\'on & 2.92 & 7.14 & 0.9990 \\
+\textbf{Random Forest} & \textbf{1.90} & \textbf{5.22} & \textbf{0.9995} \\
+Gradient Boosting (histograma) & 2.37 & 5.58 & 0.9994 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textit{Nota:} se usa \texttt{HistGradientBoostingRegressor} (gradient
+boosting por histogramas de scikit-learn) en vez del \texttt{GradientBoostingRegressor}
+cl\'asico, porque a $\sim$630{,}000 filas el cl\'asico es demasiado lento sin
+paralelismo -- es el reemplazo est\'andar moderno para el mismo algoritmo a
+esta escala.
+
+\textbf{Random Forest} es el mejor modelo por RMSE. El salto de $R^2$ entre
+el baseline (0.621) y el modelo completo (0.9995) cuantifica cu\'anto
+explican las variables el\'ectricas de la flota m\'as all\'a de lo que ya
+explica el calendario.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\textwidth]{04a_regresion_real_vs_predicho.png}
+\caption{Potencia real vs.\ predicha -- Random Forest.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\textwidth]{04a_regresion_importancia_variables.png}
+\caption{Importancia de variables -- Random Forest.}
+\end{figure}
+
+\subsection{Clasificaci\'on: detecci\'on de anomal\'ias}
+\label{sec:clasificacion}
+
+\textbf{Variable objetivo:} \esanomalo\ (0/1), calculada por
+(timestamp, inversor) mediante el z-score robusto de la
+Secci\'on~\ref{sec:mad} sobre \acpower\ contra la mediana de la flota en el
+mismo instante, restringido a horario de producci\'on. Sobre las
+6{,}909{,}600 lecturas en horario de producci\'on (287{,}900 timestamps
+$\times$ 24 inversores), la tasa de anomal\'ia global es \textbf{14.24\%}.
+Los inversores con mayor tasa de anomal\'ia son \texttt{inv\_02} (36.9\%),
+\texttt{inv\_21} (32.2\%), \texttt{inv\_06} (27.0\%) e \texttt{inv\_19}
+(25.5\%).
+
+Dado que el formato largo completo es inviable para SVM (no escala a
+millones de filas), se trabaja con una muestra aleatoria estratificada de
+40{,}000 filas (20{,}000 an\'omalas / 20{,}000 normales), dividida
+75/25 en train/test.
+
+\begin{table}[H]
+\centering
+\caption{Comparaci\'on de modelos de clasificaci\'on.}
+\begin{tabular}{lrrrr}
+\toprule
+Modelo & Accuracy & Precision & Recall & F1 \\
+\midrule
+Logistic Regression & 0.6466 & 0.7151 & 0.4874 & 0.5797 \\
+Decision Tree & 0.7073 & 0.7503 & 0.6214 & 0.6798 \\
+\textbf{Random Forest} & \textbf{0.7973} & 0.8284 & \textbf{0.7500} & \textbf{0.7872} \\
+SVM (RBF) & 0.6386 & \textbf{0.9608} & 0.2890 & 0.4443 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Con clases balanceadas por dise\~no de la muestra, la Accuracy ya es
+informativa, pero el contraste entre modelos es igualmente revelador por
+Precision/Recall: SVM tiene la precisi\'on m\'as alta (casi no genera
+falsos positivos) pero el recall m\'as bajo (deja pasar muchas anomal\'ias
+reales) -- un trade-off relevante si el costo de una falla no detectada es
+mayor que el de una falsa alarma. \textbf{Random Forest} es el mejor
+modelo por F1 y se usa como referencia.
+
+\begin{table}[H]
+\centering
+\caption{Matriz de confusi\'on -- Random Forest (test, $n=10{,}000$).}
+\begin{tabular}{lrr}
+\toprule
+ & Predicho: Normal & Predicho: An\'omalo \\
+\midrule
+Real: Normal & 4223 & 777 \\
+Real: An\'omalo & 1250 & 3750 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{04a_clasificacion_matriz_confusion.png}
+\caption{Matriz de confusi\'on -- Random Forest.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{04a_clasificacion_importancia_variables.png}
+\caption{Importancia de variables -- Random Forest (clasificaci\'on).}
+\end{figure}
+
+% ============================================================================
+\section{Aprendizaje No Supervisado: Clustering de Inversores}
+\label{sec:clustering}
+% ============================================================================
+
+Se agrupan los \textbf{24 inversores} (no las filas crudas) seg\'un un
+perfil de desempe\~no agregado: potencia media, factor de capacidad
+(supone $\sim$30~kW nominales por inversor), coeficiente de variaci\'on,
+residuo medio contra la flota, \% de ceros en horario diurno y \% de
+nulos. Con 24 observaciones y 6 features, K-Means + codo + silhouette es
+directamente interpretable.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{04b_codo_silhouette.png}
+\caption{M\'etodo del codo y silhouette score por $k$.}
+\end{figure}
+
+El silhouette score elige $k=2$ (silhouette$=0.574$):
+
+\begin{table}[H]
+\centering
+\caption{Perfil promedio por cluster de inversores.}
+\begin{tabular}{lrrrr}
+\toprule
+Cluster ($n$) & Pot.\ media (kW) & Factor de capacidad & Residuo vs.\ flota (kW) & \% ceros en d\'ia \\
+\midrule
+0 -- ``normal/alto'' (19) & 14.62 & 0.487 & $+0.284$ & 3.73\% \\
+1 -- ``bajo rendimiento'' (5) & 13.25 & 0.442 & $-1.078$ & 10.99\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El cluster minoritario (1) est\'a formado por \texttt{inv\_01},
+\texttt{inv\_02}, \texttt{inv\_04}, \texttt{inv\_06} e \texttt{inv\_07}.
+Cuatro de ellos (\texttt{inv\_02}, \texttt{inv\_04}, \texttt{inv\_06},
+\texttt{inv\_07}) ya destacaban desde el an\'alisis univariado inicial;
+\texttt{inv\_01} se suma \'unicamente al agrupar por varias variables de
+perfil a la vez -- evidencia de que el clustering multivariante detecta
+casos que un solo indicador puede pasar por alto.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\textwidth]{04b_clusters_pca.png}
+\caption{Clusters de inversores por perfil de desempe\~no (proyecci\'on PCA 2D).}
+\end{figure}
+
+Este resultado \textbf{no distingue por s\'i solo} entre una causa
+el\'ectrica real (sombreado parcial, suciedad, degradaci\'on de un string)
+y un problema de calibraci\'on de sensor -- esa distinci\'on requiere
+inspecci\'on f\'isica (Secci\'on~\ref{sec:discusion}).
+
+% ============================================================================
+\section{Forecasting}
+\label{sec:forecasting}
+% ============================================================================
+
+\textbf{Variable objetivo:} energ\'ia diaria total de la planta (kWh). A
+resoluci\'on de 5 minutos (632{,}952 puntos) un SARIMA cl\'asico es
+inviable computacionalmente y la estacionalidad diaria es trivial (es
+literalmente el ciclo d\'ia/noche); a resoluci\'on diaria se puede estudiar
+tendencia real y estacionalidad anual, la pregunta operativamente
+interesante.
+
+Se descart\'o el \'ultimo d\'ia del dataset (2023-11-07), que registra
+0~kWh completos: coincide exactamente con el cierre de la recolecci\'on de
+datos, no con una ca\'ida real de producci\'on, y distorsionaba fuertemente
+cualquier m\'etrica de evaluaci\'on relativa (ver nota sobre MAPE m\'as
+abajo). La serie de trabajo qued\'o con 2{,}197 d\'ias (media hist\'orica de
+producci\'on: 3{,}751~kWh/d\'ia).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{04c_stl_decomposicion.png}
+\caption{Descomposici\'on STL de la energ\'ia diaria de planta (periodo anual).}
+\end{figure}
+
+\textbf{Holt-Winters} (diario, estacionalidad aditiva de periodo 365,
+horizonte de prueba de 90 d\'ias) y \textbf{SARIMA$(1,1,1)(1,1,1)_{12}$}
+(agregado a mensual, horizonte de prueba de 12 meses) se ajustan y eval\'uan
+contra datos reales no vistos en entrenamiento:
+
+\begin{table}[H]
+\centering
+\caption{Comparaci\'on de modelos de forecasting.}
+\begin{tabular}{lrrr}
+\toprule
+Modelo & MAE (kWh) & RMSE (kWh) & MAPE \\
+\midrule
+Holt-Winters (diario, 90 d\'ias) & 1{,}011.4 & 1{,}450.1 & 1.07\% \\
+SARIMA (mensual, 12 meses) & 22{,}378.0 & 33{,}877.2 & 1.69\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{04c_forecast_holtwinters.png}
+\caption{Forecasting diario -- Holt-Winters, horizonte de 90 d\'ias.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{04c_forecast_sarima.png}
+\caption{Forecasting mensual -- SARIMA$(1,1,1)(1,1,1)_{12}$, horizonte de 12 meses.}
+\end{figure}
+
+Ambos modelos logran un MAPE bajo ($<2\%$) una vez removido el d\'ia
+artefacto -- antes de esa correcci\'on, el MAPE diario llegaba a un
+enga\~noso 51.8\%, inflado por dividir entre un valor de energ\'ia
+pr\'acticamente cero. Esta correcci\'on qued\'o documentada expl\'icitamente
+en el notebook, precisamente para no reportar una m\'etrica distorsionada
+sin explicaci\'on.
+
+% ============================================================================
+\section{Evaluaci\'on}
+% ============================================================================
+
+\subsection{S\'intesis por bloque}
+\begin{itemize}[nosep]
+    \item \textbf{Regresi\'on:} Random Forest es el mejor modelo por RMSE;
+    el salto de $R^2$ frente al baseline de solo calendario (0.621 $\to$
+    0.9995) cuantifica el aporte de las variables el\'ectricas de la
+    flota. El residual no explicado es atribuible sobre todo a
+    variabilidad clim\'atica que el dataset no captura (no hay
+    irradiancia).
+    \item \textbf{Clasificaci\'on:} Random Forest gana por F1 (0.787); el
+    desbalance natural del fen\'omeno (14.24\% de tasa de anomal\'ia en la
+    poblaci\'on completa, aunque la muestra de entrenamiento se balance\'o)
+    hace que F1/Recall sean m\'as informativos que la Accuracy sola.
+    \item \textbf{Clustering:} silhouette$=0.574$ para $k=2$; el cluster de
+    bajo rendimiento es consistente con los hallazgos del EDA y de la
+    clasificaci\'on.
+    \item \textbf{Forecasting:} ambos modelos logran MAPE $<2\%$ contra un
+    horizonte real no visto en entrenamiento, tras remover el d\'ia
+    artefacto de fin de recolecci\'on.
+\end{itemize}
+
+\textbf{Limitaciones comunes a los cuatro bloques:} no hay variables de
+clima/irradiancia en el dataset, as\'i que ning\'un modelo puede distinguir
+variabilidad clim\'atica de variabilidad el\'ectrica; y no hay forma de
+confirmar con certeza si un inversor ``an\'omalo'' tiene una falla
+el\'ectrica real o un problema de sensor sin inspecci\'on f\'isica en sitio.
+
+% ============================================================================
+\section{Discusi\'on}
+\label{sec:discusion}
+% ============================================================================
+
+\textbf{El hallazgo metodol\'ogico del IQR.} El IQR cl\'asico sobre la
+potencia total de planta no detect\'o ning\'un outlier, ni siquiera
+condicionado a horario de producci\'on (Secci\'on~7.4) -- no porque los
+datos fueran perfectos, sino porque agregar 24 inversores suaviza los
+extremos, y adem\'as el ciclo d\'ia/noche infla el rango aceptado sobre la
+serie completa. Los errores de sensor reales (Secci\'on~\ref{sec:preparacion})
+no se encontraron con un m\'etodo estad\'istico gen\'erico, sino con l\'imites
+f\'isicos de dominio. La lecci\'on para cualquier serie con reg\'imenes
+mezclados o m\'ultiples entidades agregadas es la misma: condicionar el
+an\'alisis de outliers al r\'egimen/nivel de agregaci\'on correcto, o usar
+conocimiento del dominio en vez de una receta ciega.
+
+\textbf{Inversores por debajo del resto de la flota.} \texttt{inv\_06},
+\texttt{inv\_07}, \texttt{inv\_02} e \texttt{inv\_04} aparecen de forma
+consistente en tres an\'alisis independientes: el perfilado inicial, la
+tasa de anomal\'ias por timestamp y el clustering por perfil de desempe\~no.
+\texttt{inv\_01} no se distingu\'ia en el indicador univariado inicial,
+pero s\'i muestra una tasa de anomal\'ias por encima del promedio de la
+flota (16.6\%) y se suma al grupo de bajo rendimiento en el clustering
+multivariante -- evidencia de que agrupar por varias variables de perfil
+a la vez detecta casos que un solo indicador puede pasar por alto. Esa
+consistencia entre m\'etodos distintos es justamente lo que da confianza
+en que el hallazgo es real y no un artefacto de un solo m\'etodo. Lo que
+el an\'alisis \textbf{no puede} resolver es la causa (sombreado, suciedad,
+degradaci\'on de un string, o un problema de calibraci\'on del propio
+sensor) -- eso requiere inspecci\'on en planta.
+
+\textbf{Utilidad pr\'actica.} Un modelo de potencia esperada
+(Secci\'on~11.1) permite comparar producci\'on real contra producci\'on
+esperada en tiempo casi real y as\'i detectar degradaci\'on o suciedad de
+paneles antes de que sea visible a simple vista. El clustering de
+inversores (Secci\'on~\ref{sec:clustering}) da una lista priorizada para
+mantenimiento preventivo. El forecasting (Secci\'on~\ref{sec:forecasting})
+da una base cuantitativa, con intervalo de error medible, para
+planeaci\'on de operaci\'on y mantenimiento.
+
+\textbf{Confiabilidad de las predicciones.} El horizonte de forecasting
+confiable est\'a limitado por la ausencia de variables clim\'aticas: el
+modelo captura el ciclo estacional esperado, pero no puede anticipar un
+a\~no particularmente nublado o despejado. El MAPE reportado
+(Secci\'on~\ref{sec:forecasting}) debe leerse como el error t\'ipico
+\emph{bajo el supuesto de un a\~no clim\'aticamente promedio}.
+
+% ============================================================================
+\section{Preguntas de Reflexi\'on}
+% ============================================================================
+
+\begin{enumerate}[nosep]
+    \item \textbf{¿La potencia de los inversores presenta distribuci\'on
+    normal?} No de forma directa: es bimodal por el ciclo d\'ia/noche;
+    restringida a horario de producci\'on, es unimodal y asim\'etrica a la
+    derecha (Secci\'on~7.2).
+    \item \textbf{¿Existen outliers?} S\'i, pero no donde un IQR gen\'erico
+    los buscar\'ia: los picos de producci\'on por inversor son reales
+    (Secci\'on~7.4), mientras que los errores de sensor genuinos (6
+    eventos aislados) solo aparecen con l\'imites f\'isicos de dominio
+    (Secci\'on~\ref{sec:preparacion}).
+    \item \textbf{¿Qu\'e variables presentan mayor correlaci\'on?} Los 24
+    inversores entre s\'i (media 0.919) por compartir la misma se\~nal
+    solar; dentro de un mismo inversor, \accurrent\ y \acvoltage\ explican
+    casi por completo \acpower\ (relaci\'on f\'isica esperada).
+    \item \textbf{¿La producci\'on cambia seg\'un la \'epoca del a\~no?} S\'i,
+    hay estacionalidad anual clara (Secciones~8.6 y~\ref{sec:forecasting}),
+    con m\'as producci\'on en los meses de m\'as sol seg\'un el supuesto de
+    hemisferio norte adoptado.
+    \item \textbf{¿Qu\'e patrones pueden identificarse?} Un subconjunto
+    estable de inversores (\texttt{inv\_01}, \texttt{02}, \texttt{04},
+    \texttt{06}, \texttt{07}) rinde sistem\'aticamente por debajo del
+    resto de la flota, detectado de forma consistente por tres m\'etodos
+    independientes (Secci\'on~\ref{sec:discusion}).
+\end{enumerate}
+
+% ============================================================================
+\section{Conclusiones}
+% ============================================================================
+
+Este proyecto desarroll\'o un pipeline reproducible de diagn\'ostico y
+predicci\'on sobre 6 a\~nos de mediciones el\'ectricas reales de una planta
+solar de 24 inversores, sin depender de ninguna variable externa de clima:
+
+\begin{itemize}[nosep]
+    \item Se identificaron y corrigieron errores de sensor puntuales y
+    aislados (6 eventos, 5 inversores) mediante l\'imites f\'isicos de
+    dominio, en vez de un tratamiento estad\'istico gen\'erico que no los
+    habr\'ia detectado.
+    \item Se construy\'o un modelo de potencia esperada de planta
+    (Random Forest, $R^2=0.9995$) que cuantifica cu\'anto de la
+    producci\'on se explica por calendario y cu\'anto por el estado
+    el\'ectrico de la flota.
+    \item Se formaliz\'o como clasificador (Random Forest, F1$=0.787$) la
+    detecci\'on de inversores/lecturas an\'omalas, con m\'etricas
+    apropiadas para el desbalance del fen\'omeno.
+    \item Se agruparon los 24 inversores por perfil de desempe\~no
+    (silhouette$=0.574$, $k=2$), aislando de forma consistente a los
+    mismos inversores de bajo rendimiento detectados por otros m\'etodos.
+    \item Se pronostic\'o la energ\'ia futura de la planta a dos
+    horizontes (diario y mensual), ambos con MAPE $<2\%$ contra datos
+    reales no vistos en entrenamiento.
+\end{itemize}
+
+\textbf{Limitaciones principales:} ausencia de variables clim\'aticas/
+irradiancia (limita tanto la regresi\'on como el forecasting a un
+supuesto de a\~no clim\'atico promedio); imposibilidad de confirmar sin
+inspecci\'on f\'isica si el bajo desempe\~no de un inversor es una falla
+real o un problema de sensor; supuesto de hemisferio norte para la
+estacionalidad, no verificable con los datos disponibles.
+
+\textbf{Trabajo futuro:} incorporar variables de irradiancia/clima si
+estuvieran disponibles; mover la detecci\'on de anomal\'ias de un criterio
+por punto a uno por ventana deslizante (m\'as robusto a ruido puntual);
+explorar forecasting probabil\'istico (intervalos de predicci\'on, no solo
+el valor puntual) para una planeaci\'on operativa m\'as informada.
+
+% ============================================================================
+\section*{Referencias}
+% ============================================================================
+\addcontentsline{toc}{section}{Referencias}
+
+\begin{itemize}[nosep]
+    \item Iglewicz, B., \& Hoaglin, D. C. (1993). \emph{How to Detect and
+    Handle Outliers}. ASQC Quality Press. (Regla de z-score robusto por
+    MAD usada en la Secci\'on~\ref{sec:mad}).
+    \item Documentaci\'on oficial de \texttt{scikit-learn}
+    (\texttt{RandomForestRegressor}, \texttt{HistGradientBoostingRegressor},
+    \texttt{SVC}) y de \texttt{statsmodels} (\texttt{STL},
+    \texttt{ExponentialSmoothing}, \texttt{SARIMAX}), consultadas para la
+    correcta parametrizaci\'on de los modelos utilizados.
+    \item Dataset provisto por el profesor de la materia:
+    \texttt{2107\_electrical\_data.csv}.
+\end{itemize}
+
+\end{document}

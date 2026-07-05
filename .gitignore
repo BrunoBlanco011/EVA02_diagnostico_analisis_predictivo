@@ -1,0 +1,19 @@
+# Virtual environment
+.venv/
+__pycache__/
+*.pyc
+
+# Data (raw data provided by professor -- too large for the repo, not redistributed)
+data/raw/*.csv
+data/processed/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Claude Code local settings
+.claude/
